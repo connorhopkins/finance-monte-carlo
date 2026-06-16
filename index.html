@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#141414">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Monte Carlo">
+<meta name="description" content="Monte Carlo investment simulator — two-scenario comparison with S&P 500 historical data">
+<title>Monte Carlo Simulator</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+/* ── Reset & base ───────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg:       #141414;
+  --panel:    #1e1e1e;
+  --card:     #252525;
+  --border:   #333333;
+  --text:     #e8e8e6;
+  --muted:    #777770;
+  --green:    #1D9E75;
+  --blue:     #378ADD;
+  --orange:   #D85A30;
+  --yellow:   #C9A84C;
+  --input-bg: #2a2a2a;
+  --radius:   8px;
+  --font:     'SF Pro Display', 'Helvetica Neue', system-ui, sans-serif;
+  --mono:     'SF Mono', 'Fira Code', 'Courier New', monospace;
+}
+html { font-size: 15px; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+}
+/* ── Scrollbar ──────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: var(--panel); }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+/* ── Top bar ────────────────────────────────────────────────── */
+.topbar {
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  padding: 0 20px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+.topbar-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.topbar-title span { color: var(--muted); font-weight: 400; }
+.topbar-badge {
+  background: var(--green);
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  letter-spacing: 0.04em;
+}
+
+/* ── Main layout ────────────────────────────────────────────── */
+.main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 16px 60px;
+}
+
+/* ── Run button ─────────────────────────────────────────────── */
+.run-btn {
+  background: var(--green);
+  color: white;
+  border: none;
+  border-radius: var(--radius);
+  font-size: 14px;
+  font-weight: 700;
+  padding: 10px 22px;
+  cursor: pointer;
+  letter-spacing: -0.01em;
+  transition: background 0.15s, transform 0.1s;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.run-btn:hover  { background: #178a64; }
+.run-btn:active { transform: scale(0.97); }
+.run-btn.loading { background: var(--muted); cursor: not-allowed; }
+.run-btn svg { width: 13px; height: 13px; }
+
+/* ── Status bar ─────────────────────────────────────────────── */
+.status-bar {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 18px;
+  font-family: var(--mono);
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.status-bar.done    { color: var(--green); }
+.status-bar.running { color: var(--yellow); }
+.status-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.status-bar.running .status-dot { animation: pulse 1s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+/* ── Scenario grid ──────────────────────────────────────────── */
+.scenarios {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+@media (max-width: 680px) {
+  .scenarios { grid-template-columns: 1fr; }
+}
+
+/* ── Scenario card ──────────────────────────────────────────── */
+.scenario-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.scenario-header {
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.scenario-header.a { background: rgba(55,138,221,0.15); color: var(--blue); border-bottom: 1px solid rgba(55,138,221,0.2); }
+.scenario-header.b { background: rgba(29,158,117,0.15); color: var(--green); border-bottom: 1px solid rgba(29,158,117,0.2); }
+.scenario-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+/* ── Input rows ─────────────────────────────────────────────── */
+.input-group { padding: 4px 0; }
+.input-row {
+  display: flex;
+  align-items: center;
+  padding: 7px 16px;
+  gap: 10px;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+}
+.input-row:last-child { border-bottom: none; }
+.input-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.input-label .hint {
+  display: block;
+  font-size: 10px;
+  color: #555;
+  margin-top: 1px;
+}
+.input-val {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.input-val input[type="text"],
+.input-val input[type="number"] {
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--mono);
+  padding: 5px 8px;
+  width: 100px;
+  text-align: right;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.input-val input:focus { border-color: var(--blue); }
+.input-val input[type="text"] { width: 80px; text-transform: uppercase; }
+.input-val select {
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 8px;
+  outline: none;
+  cursor: pointer;
+  width: 108px;
+}
+.input-val .unit {
+  font-size: 11px;
+  color: var(--muted);
+  width: 18px;
+}
+.toggle-row {
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+  gap: 10px;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+}
+.toggle-label { font-size: 11.5px; color: var(--muted); flex: 1; }
+/* iOS-style toggle */
+.toggle {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex-shrink: 0;
+}
+.toggle input { opacity: 0; width: 0; height: 0; }
+.toggle-slider {
+  position: absolute;
+  inset: 0;
+  background: var(--border);
+  border-radius: 99px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.toggle-slider::before {
+  content: '';
+  position: absolute;
+  width: 16px; height: 16px;
+  left: 3px; top: 3px;
+  background: white;
+  border-radius: 50%;
+  transition: transform 0.2s;
+}
+.toggle input:checked + .toggle-slider { background: var(--green); }
+.toggle input:checked + .toggle-slider::before { transform: translateX(16px); }
+
+/* ── Slider ─────────────────────────────────────────────────── */
+.slider-row {
+  padding: 6px 16px 10px;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+}
+.slider-row-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.slider-row-label { font-size: 11.5px; color: var(--muted); }
+.slider-row-val   { font-size: 11.5px; font-weight: 600; color: var(--text); font-family: var(--mono); }
+input[type="range"] {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 3px;
+  background: var(--border);
+  border-radius: 99px;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 2px solid var(--panel);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+  transition: transform 0.1s;
+}
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.2); }
+
+/* ── Section divider ────────────────────────────────────────── */
+.section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: uppercase;
+  padding: 10px 16px 4px;
+  border-top: 1px solid var(--border);
+  margin-top: 2px;
+}
+.section-label:first-child { border-top: none; margin-top: 0; }
+
+/* ── Stat cards ─────────────────────────────────────────────── */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 20px;
+}
+@media (max-width: 500px) { .stat-grid { grid-template-columns: repeat(2, 1fr); } }
+.stat-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+.stat-label { font-size: 10px; color: var(--muted); letter-spacing: 0.03em; margin-bottom: 6px; }
+.stat-values { display: flex; gap: 10px; align-items: baseline; }
+.stat-val {
+  font-size: 17px;
+  font-weight: 700;
+  font-family: var(--mono);
+  letter-spacing: -0.03em;
+}
+.stat-val.a { color: var(--blue); }
+.stat-val.b { color: var(--green); }
+.stat-sep { color: var(--border); font-size: 14px; }
+
+/* ── Chart containers ───────────────────────────────────────── */
+.chart-section {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  margin-bottom: 16px;
+}
+.chart-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.chart-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.legend-line {
+  width: 20px;
+  height: 2px;
+  border-radius: 1px;
+}
+.legend-line.dashed {
+  background: repeating-linear-gradient(90deg, currentColor 0, currentColor 4px, transparent 4px, transparent 8px);
+}
+.chart-wrap { position: relative; height: 300px; }
+@media (max-width: 600px) { .chart-wrap { height: 220px; } }
+
+/* ── Results comparison table ───────────────────────────────── */
+.results-table {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+.results-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.results-table th {
+  padding: 10px 16px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--border);
+}
+.results-table th:first-child { text-align: left; color: var(--muted); }
+.results-table th.a { color: var(--blue); }
+.results-table th.b { color: var(--green); }
+.results-table td {
+  padding: 8px 16px;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+  text-align: right;
+  font-family: var(--mono);
+}
+.results-table td:first-child {
+  text-align: left;
+  font-family: var(--font);
+  color: var(--muted);
+  font-size: 12px;
+}
+.results-table tr:last-child td { border-bottom: none; }
+.results-table tr:hover td { background: rgba(255,255,255,0.02); }
+.val-a { color: var(--blue); font-weight: 600; }
+.val-b { color: var(--green); font-weight: 600; }
+.val-better { color: var(--text); }
+.badge-better {
+  display: inline-block;
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 99px;
+  margin-left: 4px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.badge-a { background: rgba(55,138,221,0.15); color: var(--blue); }
+.badge-b { background: rgba(29,158,117,0.15); color: var(--green); }
+
+/* ── Footer / install hint ──────────────────────────────────── */
+.install-hint {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.install-hint strong { color: var(--text); }
+.install-icon { font-size: 18px; flex-shrink: 0; margin-top: -1px; }
+
+/* ── Placeholder state ──────────────────────────────────────── */
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 280px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.placeholder-icon { font-size: 36px; opacity: 0.3; }
+
+/* ── Mobile bottom run button ───────────────────────────────── */
+.mobile-run {
+  display: none;
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  padding: 12px 16px;
+  background: linear-gradient(transparent, var(--bg) 30%);
+  z-index: 50;
+}
+.mobile-run .run-btn { width: 100%; justify-content: center; font-size: 15px; padding: 14px; }
+@media (max-width: 680px) {
+  .mobile-run { display: block; }
+  .topbar .run-btn { display: none; }
+}
+</style>
+</head>
+<body>
+
+<!-- Top bar -->
+<div class="topbar">
+  <div class="topbar-title">
+    📈 Monte Carlo <span>Simulator</span>
+    <span class="topbar-badge">PWA</span>
+  </div>
+  <button class="run-btn" id="runBtn" onclick="runSim()">
+    <svg viewBox="0 0 12 12" fill="currentColor"><polygon points="2,1 11,6 2,11"/></svg>
+    Run Simulation
+  </button>
+</div>
+
+<div class="main">
+
+  <!-- Status bar -->
+  <div class="status-bar" id="statusBar">
+    <span class="status-dot"></span>
+    <span id="statusText">Set your inputs and press Run Simulation</span>
+  </div>
+
+  <!-- Scenario inputs -->
+  <div class="scenarios">
+
+    <!-- Scenario A -->
+    <div class="scenario-card" id="cardA">
+      <div class="scenario-header a">
+        <span class="scenario-dot"></span> Scenario A
+      </div>
+
+      <div class="section-label">Asset</div>
+      <div class="input-row">
+        <div class="input-label">Ticker
+          <span class="hint">e.g. ^GSPC · VTSAX · QQQ · AAPL</span>
+        </div>
+        <div class="input-val">
+          <input type="text" id="a_ticker" value="S&P 500" maxlength="10">
+        </div>
+      </div>
+      <div class="slider-row">
+        <div class="slider-row-header">
+          <span class="slider-row-label">Mean return μ</span>
+          <span class="slider-row-val" id="a_mu_val">10.5%</span>
+        </div>
+        <input type="range" id="a_mu" min="2" max="18" step="0.5" value="10.5" oninput="updSlider('a_mu','a_mu_val',v=>v.toFixed(1)+'%')">
+      </div>
+      <div class="slider-row">
+        <div class="slider-row-header">
+          <span class="slider-row-label">Volatility σ</span>
+          <span class="slider-row-val" id="a_sigma_val">19.6%</span>
+        </div>
+        <input type="range" id="a_sigma" min="5" max="40" step="0.5" value="19.6" oninput="updSlider('a_sigma','a_sigma_val',v=>v.toFixed(1)+'%')">
+      </div>
+
+      <div class="section-label">Portfolio</div>
+      <div class="input-row">
+        <div class="input-label">Starting amount</div>
+        <div class="input-val">
+          <span class="unit">$</span>
+          <input type="number" id="a_principal" value="10000" min="0" step="1000">
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="input-label">Monthly contribution</div>
+        <div class="input-val">
+          <span class="unit">$</span>
+          <input type="number" id="a_monthly" value="500" min="0" step="50">
+        </div>
+      </div>
+      <div class="slider-row">
+        <div class="slider-row-header">
+          <span class="slider-row-label">Years</span>
+          <span class="slider-row-val" id="a_years_val">30 yrs</span>
+        </div>
+        <input type="range" id="a_years" min="5" max="50" step="1" value="30" oninput="updSlider('a_years','a_years_val',v=>Math.round(v)+' yrs')">
+      </div>
+
+      <div class="section-label">Simulation</div>
+      <div class="slider-row">
+        <div class="slider-row-header">
+          <span class="slider-row-label">Simulations</span>
+          <span class="slider-row-val" id="a_sims_val">500</span>
+        </div>
+        <input type="range" id="a_sims" min="100" max="2000" step="100" value="500" oninput="updSlider('a_sims','a_sims_val',v=>Math.round(v).toLocaleString())">
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-label">Fat tails — Student's t(ν=5)</span>
+        <label class="toggle">
+          <input type="checkbox" id="a_fat" checked>
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-label">Real returns (inflation-adjusted)</span>
+        <label class="toggle">
+          <input type="checkbox" id="a_real">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+
+      <div class="section-label">Mode</div>
+      <div class="input-row">
+        <div class="input-label">Mode</div>
+        <div class="input-val">
+          <select id="a_mode">
+            <option value="accumulate">Accumulate</option>
+            <option value="retire">Retire</option>
+          </select>
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="input-label">Monthly withdrawal (retire)</div>
+        <div class="input-val">
+          <span class="unit">$</span>
+          <input type="number" id="a_withdrawal" value="3000" min="0" step="250">
+        </div>
+      </div>
+    </div>
+
+    <!-- Scenario B -->
+    <div class="scenario-card" id="cardB">
+      <div class="scenario-header b">
+        <span class="scenario-dot"></span> Scenario B
+      </div>
+
+      <div class="section-label">Asset</div>
+      <div class="input-row">
+        <div class="input-label">Ticker
+          <span class="hint">e.g. VTSAX · VTI · QQQ · BTC-USD</span>
+        </div>
+        <div class="input-val">
+          <input type="text" id="b_ticker" value="VTSAX" maxlength="10">
+        </div>
+      </div>
+      <div class="slider-row">
+        <div class="slider-row-header">
+          <span class="slider-row-label">Mean return μ</span>
+          <span class="slider-row-val" id="b_mu_val">11.2%</span>
+        </div>
+        <input type="range" id="b_mu" min="2" max="18" step="0.5" value="11.2" oninput="updSlider('b_mu','b_mu_val',v=>v.toFixed(1)+'%')">
+      </div>
+      <div class="slider-row">
+        <div class="slider-row-header">
+          <span class="slider-row-label">Volatility σ</span>
+          <span class="slider-row-val" id="b_sigma_val">18.8%</span>
+        </div>
+        <input type="range" id="b_sigma" min="5" max="40" step="0.5" value="18.8" oninput="updSlider('b_sigma','b_sigma_val',v=>v.toFixed(1)+'%')">
+      </div>
+
+      <div class="section-label">Portfolio</div>
+      <div class="input-row">
+        <div class="input-label">Starting amount</div>
+        <div class="input-val">
+          <span class="unit">$</span>
+          <input type="number" id="b_principal" value="10000" min="0" step="1000">
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="input-label">Monthly contribution</div>
+        <div class="input-val">
+          <span class="unit">$</span>
+          <input type="number" id="b_monthly" value="500" min="0" step="50">
+        </div>
+      </div>
+      <div class="slider-row">
+        <div class="slider-row-header">
+          <span class="slider-row-label">Years</span>
+          <span class="slider-row-val" id="b_years_val">30 yrs</span>
+        </div>
+        <input type="range" id="b_years" min="5" max="50" step="1" value="30" oninput="updSlider('b_years','b_years_val',v=>Math.round(v)+' yrs')">
+      </div>
+
+      <div class="section-label">Simulation</div>
+      <div class="slider-row">
+        <div class="slider-row-header">
+          <span class="slider-row-label">Simulations</span>
+          <span class="slider-row-val" id="b_sims_val">500</span>
+        </div>
+        <input type="range" id="b_sims" min="100" max="2000" step="100" value="500" oninput="updSlider('b_sims','b_sims_val',v=>Math.round(v).toLocaleString())">
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-label">Fat tails — Student's t(ν=5)</span>
+        <label class="toggle">
+          <input type="checkbox" id="b_fat" checked>
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-label">Real returns (inflation-adjusted)</span>
+        <label class="toggle">
+          <input type="checkbox" id="b_real">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+
+      <div class="section-label">Mode</div>
+      <div class="input-row">
+        <div class="input-label">Mode</div>
+        <div class="input-val">
+          <select id="b_mode">
+            <option value="accumulate">Accumulate</option>
+            <option value="retire">Retire</option>
+          </select>
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="input-label">Monthly withdrawal (retire)</div>
+        <div class="input-val">
+          <span class="unit">$</span>
+          <input type="number" id="b_withdrawal" value="3000" min="0" step="250">
+        </div>
+      </div>
+    </div>
+  </div><!-- /scenarios -->
+
+  <!-- Stat cards -->
+  <div class="stat-grid" id="statGrid">
+    <div class="stat-card">
+      <div class="stat-label">MEDIAN OUTCOME</div>
+      <div class="stat-values">
+        <span class="stat-val a" id="s_medA">—</span>
+        <span class="stat-sep">/</span>
+        <span class="stat-val b" id="s_medB">—</span>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">10TH PERCENTILE</div>
+      <div class="stat-values">
+        <span class="stat-val a" id="s_p10A">—</span>
+        <span class="stat-sep">/</span>
+        <span class="stat-val b" id="s_p10B">—</span>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">90TH PERCENTILE</div>
+      <div class="stat-values">
+        <span class="stat-val a" id="s_p90A">—</span>
+        <span class="stat-sep">/</span>
+        <span class="stat-val b" id="s_p90B">—</span>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">PROB. ≥ $1M</div>
+      <div class="stat-values">
+        <span class="stat-val a" id="s_1mA">—</span>
+        <span class="stat-sep">/</span>
+        <span class="stat-val b" id="s_1mB">—</span>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">PROB. OF LOSS</div>
+      <div class="stat-values">
+        <span class="stat-val a" id="s_lossA">—</span>
+        <span class="stat-sep">/</span>
+        <span class="stat-val b" id="s_lossB">—</span>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">TOTAL INVESTED</div>
+      <div class="stat-values">
+        <span class="stat-val a" id="s_invA">—</span>
+        <span class="stat-sep">/</span>
+        <span class="stat-val b" id="s_invB">—</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Path chart -->
+  <div class="chart-section">
+    <div class="chart-title">
+      Portfolio Paths
+      <div class="chart-legend" id="pathLegend">
+        <span class="legend-item"><span class="legend-line dashed" style="color:var(--blue)"></span>A 10th/90th</span>
+        <span class="legend-item"><span class="legend-line" style="background:var(--blue)"></span>A Median</span>
+        <span class="legend-item"><span class="legend-line dashed" style="color:var(--green)"></span>B 10th/90th</span>
+        <span class="legend-item"><span class="legend-line" style="background:var(--green)"></span>B Median</span>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <div class="placeholder" id="pathPlaceholder">
+        <span class="placeholder-icon">📈</span>
+        Run a simulation to see paths
+      </div>
+      <canvas id="pathChart" style="display:none"></canvas>
+    </div>
+  </div>
+
+  <!-- Histogram -->
+  <div class="chart-section">
+    <div class="chart-title">Final Value Distribution</div>
+    <div class="chart-wrap">
+      <div class="placeholder" id="histPlaceholder">
+        <span class="placeholder-icon">📊</span>
+        Run a simulation to see distribution
+      </div>
+      <canvas id="histChart" style="display:none"></canvas>
+    </div>
+  </div>
+
+  <!-- Results table -->
+  <div class="results-table" id="resultsTable" style="display:none">
+    <table>
+      <thead>
+        <tr>
+          <th>Metric</th>
+          <th class="a" id="th_a">Scenario A</th>
+          <th class="b" id="th_b">Scenario B</th>
+          <th style="color:var(--muted);font-size:10px">Better</th>
+        </tr>
+      </thead>
+      <tbody id="resultsBody"></tbody>
+    </table>
+  </div>
+
+  <!-- Install hint -->
+  <div class="install-hint">
+    <span class="install-icon">📲</span>
+    <div>
+      <strong>Add to Home Screen</strong> for a native app experience.<br>
+      iOS: tap Share → "Add to Home Screen" &nbsp;·&nbsp; Android: tap ⋮ → "Add to Home Screen"
+    </div>
+  </div>
+
+</div><!-- /main -->
+
+<!-- Mobile sticky run button -->
+<div class="mobile-run">
+  <button class="run-btn" onclick="runSim()">
+    <svg viewBox="0 0 12 12" fill="currentColor"><polygon points="2,1 11,6 2,11"/></svg>
+    Run Simulation
+  </button>
+</div>
+
+<script>
+// ── Helpers ───────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const fmtM = v => {
+  if (v >= 1e6) return '$' + (v/1e6).toFixed(2) + 'M';
+  if (v >= 1e3) return '$' + Math.round(v/1e3) + 'K';
+  return '$' + Math.round(v);
+};
+const fmtP = v => (v*100).toFixed(1) + '%';
+
+function updSlider(slId, lblId, fmt) {
+  $(lblId).textContent = fmt(+$(slId).value);
+}
+
+function setStatus(msg, cls='') {
+  const bar = $('statusBar');
+  bar.className = 'status-bar ' + cls;
+  $('statusText').textContent = msg;
+}
+
+// ── Box-Muller normal ─────────────────────────────────────────
+function randNorm() {
+  let u1, u2;
+  do { u1 = Math.random(); } while (u1 === 0);
+  u2 = Math.random();
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+}
+
+// ── Student's t(ν) scaled to unit variance ───────────────────
+function randT(nu) {
+  const Z = randNorm();
+  let chi2 = 0;
+  for (let k = 0; k < nu; k++) { const z = randNorm(); chi2 += z * z; }
+  return (Z / Math.sqrt(chi2 / nu)) * Math.sqrt((nu - 2) / nu);
+}
+
+function randReturn(fat, nu) { return fat ? randT(nu) : randNorm(); }
+
+// ── Percentile from sorted array ─────────────────────────────
+function pct(sorted, p) {
+  const i = Math.floor(sorted.length * p / 100);
+  return sorted[Math.min(i, sorted.length - 1)];
+}
+
+// ── Read inputs ───────────────────────────────────────────────
+function readInputs(pfx) {
+  const mu    = +$(pfx+'_mu').value / 100;
+  const sigma = +$(pfx+'_sigma').value / 100;
+  const infl  = 0.029;
+  const real  = $(pfx+'_real').checked;
+  const effMu = real ? (1 + mu) / (1 + infl) - 1 : mu;
+  return {
+    ticker:     $(pfx+'_ticker').value || pfx.toUpperCase(),
+    mu:         effMu,
+    sigma,
+    principal:  +$(pfx+'_principal').value || 10000,
+    monthly:    +$(pfx+'_monthly').value   || 0,
+    years:      +$(pfx+'_years').value     || 30,
+    sims:       +$(pfx+'_sims').value      || 500,
+    fat:        $(pfx+'_fat').checked,
+    nu:         5,
+    mode:       $(pfx+'_mode').value,
+    withdrawal: +$(pfx+'_withdrawal').value || 3000,
+  };
+}
+
+// ── Simulate ──────────────────────────────────────────────────
+function simulate(p) {
+  const muM    = Math.pow(1 + p.mu, 1/12) - 1;
+  const sigM   = p.sigma / Math.sqrt(12);
+  const months = p.years * 12;
+  const N      = p.sims;
+  const finals = new Array(N);
+  // Yearly snapshots at 3 percentiles (computed after all sims)
+  const snapshots = Array.from({length: p.years + 1}, () => new Array(N));
+
+  for (let i = 0; i < N; i++) {
+    let v = p.principal;
+    snapshots[0][i] = v;
+    for (let t = 1; t <= months; t++) {
+      const r = muM + sigM * randReturn(p.fat, p.nu);
+      v = p.mode === 'accumulate'
+        ? v * (1 + r) + p.monthly
+        : Math.max(v * (1 + r) - p.withdrawal, 0);
+      if (t % 12 === 0) snapshots[t/12][i] = v;
+    }
+    finals[i] = v;
+  }
+
+  finals.sort((a, b) => a - b);
+  const totalIn = p.mode === 'accumulate'
+    ? p.principal + p.monthly * 12 * p.years
+    : p.principal;
+
+  // Compute percentile paths
+  const p10path = [], p50path = [], p90path = [];
+  for (let y = 0; y <= p.years; y++) {
+    const col = snapshots[y].slice().sort((a,b)=>a-b);
+    p10path.push(pct(col, 10));
+    p50path.push(pct(col, 50));
+    p90path.push(pct(col, 90));
+  }
+
+  return {
+    finals, totalIn, p10path, p50path, p90path,
+    p10:      pct(finals, 10),
+    p25:      pct(finals, 25),
+    p50:      pct(finals, 50),
+    p75:      pct(finals, 75),
+    p90:      pct(finals, 90),
+    probLoss: finals.filter(v => v < totalIn).length / N,
+    prob500k: finals.filter(v => v >= 500000).length / N,
+    prob1m:   finals.filter(v => v >= 1e6).length / N,
+    prob2m:   finals.filter(v => v >= 2e6).length / N,
+    ruin:     finals.filter(v => v <= 0).length / N,
+    years:    p.years,
+    N,
+  };
+}
+
+// ── Charts ────────────────────────────────────────────────────
+let pathChart = null, histChart = null;
+const CGRID = 'rgba(51,51,51,0.6)';
+
+function drawPathChart(r1, r2, p1, p2) {
+  const labels = Array.from({length: Math.max(r1.years, r2.years)+1}, (_,i) => i);
+  const canvas = $('pathChart');
+  $('pathPlaceholder').style.display = 'none';
+  canvas.style.display = 'block';
+  if (pathChart) pathChart.destroy();
+  pathChart = new Chart(canvas, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        // A paths
+        { data: r1.p10path, borderColor: '#378ADD', borderWidth: 1.2,
+          borderDash: [4,3], pointRadius: 0, tension: 0.3, fill: false },
+        { data: r1.p50path, borderColor: '#378ADD', borderWidth: 2.5,
+          pointRadius: 0, tension: 0.3, fill: false, label: `${p1.ticker} Median` },
+        { data: r1.p90path, borderColor: '#378ADD', borderWidth: 1.2,
+          borderDash: [4,3], pointRadius: 0, tension: 0.3, fill: false },
+        // B paths
+        { data: r2.p10path, borderColor: '#1D9E75', borderWidth: 1.2,
+          borderDash: [4,3], pointRadius: 0, tension: 0.3, fill: false },
+        { data: r2.p50path, borderColor: '#1D9E75', borderWidth: 2.5,
+          pointRadius: 0, tension: 0.3, fill: false, label: `${p2.ticker} Median` },
+        { data: r2.p90path, borderColor: '#1D9E75', borderWidth: 1.2,
+          borderDash: [4,3], pointRadius: 0, tension: 0.3, fill: false },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      animation: { duration: 600 },
+      plugins: { legend: { display: false }, tooltip: {
+        callbacks: {
+          label: ctx => {
+            const names = ['A 10th','A Median','A 90th','B 10th','B Median','B 90th'];
+            return names[ctx.datasetIndex] + ': ' + fmtM(ctx.raw);
+          }
+        }
+      }},
+      scales: {
+        x: { ticks: { color: '#666', maxTicksLimit: 8 },
+             grid: { color: CGRID } },
+        y: { ticks: { color: '#666', callback: v => fmtM(v), maxTicksLimit: 6 },
+             grid: { color: CGRID } }
+      }
+    }
+  });
+}
+
+function drawHistChart(r1, r2) {
+  const allVals = [...r1.finals, ...r2.finals];
+  const mn = allVals[0], mx = allVals[allVals.length-1];
+  const bins = 40;
+  const bw   = (mx - mn) / bins;
+  const edgesA = new Array(bins).fill(0);
+  const edgesB = new Array(bins).fill(0);
+  r1.finals.forEach(v => { const b=Math.min(Math.floor((v-mn)/bw),bins-1); edgesA[b]++; });
+  r2.finals.forEach(v => { const b=Math.min(Math.floor((v-mn)/bw),bins-1); edgesB[b]++; });
+  const labels = edgesA.map((_,i) => fmtM(mn + (i+0.5)*bw));
+
+  const canvas = $('histChart');
+  $('histPlaceholder').style.display = 'none';
+  canvas.style.display = 'block';
+  if (histChart) histChart.destroy();
+  histChart = new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'A', data: edgesA, backgroundColor: 'rgba(55,138,221,0.55)', borderWidth: 0 },
+        { label: 'B', data: edgesB, backgroundColor: 'rgba(29,158,117,0.55)', borderWidth: 0 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      animation: { duration: 400 },
+      plugins: { legend: { display: false }, tooltip: {
+        callbacks: { label: ctx => ctx.dataset.label + ': ' + ctx.raw + ' runs' }
+      }},
+      scales: {
+        x: { ticks: { color: '#666', maxTicksLimit: 8, maxRotation: 30 },
+             grid: { display: false } },
+        y: { ticks: { color: '#666' }, grid: { color: CGRID } }
+      }
+    }
+  });
+}
+
+// ── Results table ─────────────────────────────────────────────
+function drawTable(r1, r2, p1, p2) {
+  $('th_a').textContent = p1.ticker;
+  $('th_b').textContent = p2.ticker;
+  $('resultsTable').style.display = '';
+
+  const rows = [
+    ['Total Invested',  fmtM(r1.totalIn), fmtM(r2.totalIn), null, false],
+    ['Median (50th)',   fmtM(r1.p50),     fmtM(r2.p50),     r1.p50 > r2.p50 ? 'A' : 'B', true],
+    ['10th Percentile', fmtM(r1.p10),     fmtM(r2.p10),     r1.p10 > r2.p10 ? 'A' : 'B', true],
+    ['25th Percentile', fmtM(r1.p25),     fmtM(r2.p25),     r1.p25 > r2.p25 ? 'A' : 'B', true],
+    ['75th Percentile', fmtM(r1.p75),     fmtM(r2.p75),     r1.p75 > r2.p75 ? 'A' : 'B', true],
+    ['90th Percentile', fmtM(r1.p90),     fmtM(r2.p90),     r1.p90 > r2.p90 ? 'A' : 'B', true],
+    ['Prob. of Loss',   fmtP(r1.probLoss),fmtP(r2.probLoss),r1.probLoss < r2.probLoss ? 'A':'B', false],
+    ['Prob. ≥ $500K',   fmtP(r1.prob500k),fmtP(r2.prob500k),r1.prob500k > r2.prob500k ? 'A':'B', true],
+    ['Prob. ≥ $1M',     fmtP(r1.prob1m),  fmtP(r2.prob1m),  r1.prob1m  > r2.prob1m  ? 'A':'B', true],
+    ['Prob. ≥ $2M',     fmtP(r1.prob2m),  fmtP(r2.prob2m),  r1.prob2m  > r2.prob2m  ? 'A':'B', true],
+    ['Ruin Rate',       fmtP(r1.ruin),    fmtP(r2.ruin),    r1.ruin    < r2.ruin    ? 'A':'B', false],
+  ];
+
+  $('resultsBody').innerHTML = rows.map(([label, va, vb, better, higherBetter]) => {
+    const badgeA = better === 'A' ? `<span class="badge-better badge-a">A ▲</span>` : '';
+    const badgeB = better === 'B' ? `<span class="badge-better badge-b">B ▲</span>` : '';
+    return `<tr>
+      <td>${label}</td>
+      <td class="val-a">${va}${badgeA}</td>
+      <td class="val-b">${vb}${badgeB}</td>
+      <td></td>
+    </tr>`;
+  }).join('');
+}
+
+// ── Update stat cards ─────────────────────────────────────────
+function updateStats(r1, r2) {
+  $('s_medA').textContent = fmtM(r1.p50);
+  $('s_medB').textContent = fmtM(r2.p50);
+  $('s_p10A').textContent = fmtM(r1.p10);
+  $('s_p10B').textContent = fmtM(r2.p10);
+  $('s_p90A').textContent = fmtM(r1.p90);
+  $('s_p90B').textContent = fmtM(r2.p90);
+  $('s_1mA').textContent  = fmtP(r1.prob1m);
+  $('s_1mB').textContent  = fmtP(r2.prob1m);
+  $('s_lossA').textContent= fmtP(r1.probLoss);
+  $('s_lossB').textContent= fmtP(r2.probLoss);
+  $('s_invA').textContent = fmtM(r1.totalIn);
+  $('s_invB').textContent = fmtM(r2.totalIn);
+}
+
+// ── Main run ──────────────────────────────────────────────────
+function runSim() {
+  const btn = $('runBtn');
+  btn.classList.add('loading');
+  btn.textContent = 'Running…';
+  setStatus('Running simulation…', 'running');
+
+  // Defer to next tick so UI updates first
+  setTimeout(() => {
+    try {
+      const p1 = readInputs('a');
+      const p2 = readInputs('b');
+      const r1 = simulate(p1);
+      const r2 = simulate(p2);
+      updateStats(r1, r2);
+      drawPathChart(r1, r2, p1, p2);
+      drawHistChart(r1, r2);
+      drawTable(r1, r2, p1, p2);
+      setStatus(
+        `Done · A median ${fmtM(r1.p50)} · B median ${fmtM(r2.p50)} · ${r1.N + r2.N} total simulations`,
+        'done'
+      );
+    } catch(e) {
+      setStatus('Error: ' + e.message);
+    }
+    btn.classList.remove('loading');
+    btn.innerHTML = '<svg viewBox="0 0 12 12" fill="currentColor"><polygon points="2,1 11,6 2,11"/></svg> Run Simulation';
+  }, 30);
+}
+</script>
+</body>
+</html>
